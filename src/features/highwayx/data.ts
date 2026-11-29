@@ -151,7 +151,7 @@ export const seedTrips: HighwayTrip[] = [
     id: "trip-1041",
     tripNo: "HX-1041",
     loadNo: "LD-8194",
-    driverIds: ["drv-marcus"],
+    driverIds: ["drv-marcus", "drv-aaron"],
     status: "Complete",
     truck: "317",
     trailer: "6078",

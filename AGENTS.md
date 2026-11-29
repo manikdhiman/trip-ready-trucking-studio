@@ -28,3 +28,5 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+Keep the HighwayX demo data and browser-only workflows in `src/features/highwayx`, with its interactive workspace mounted at `/`, so the demo remains backend-free.
