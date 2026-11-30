@@ -29,4 +29,5 @@ use the editor.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
 
-Keep the HighwayX demo data and browser-only workflows in `src/features/highwayx`, with its interactive workspace mounted at `/`, so the demo remains backend-free.
+HighwayX is backed by Supabase (Auth, Postgres with RLS, Private Storage, Realtime, and Edge Functions) in `src/features/highwayx` and `supabase/functions`, with its workspace mounted at `/`.
+
