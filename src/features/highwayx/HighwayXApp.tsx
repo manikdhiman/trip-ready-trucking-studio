@@ -55,7 +55,9 @@ import {
   type HighwayDriver,
   type HighwayExpense,
   type HighwayTrip,
+  type ReportPeriod,
   type TripStatus,
+  isExpenseInReportPeriod,
 } from "@/features/highwayx/data";
 
 type WorkspaceRole = "driver" | "admin";
@@ -174,6 +176,7 @@ const currentDateLabel = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   year: "numeric",
 }).format(new Date());
+const currentWeekday = currentDateLabel.split(",")[0]?.toUpperCase() ?? "TODAY";
 
 function makeCsvDownload(fileName: string, rows: (string | number)[][]) {
   const contents = rows
@@ -313,7 +316,9 @@ export function HighwayXApp() {
   const [mediaTripFilter, setMediaTripFilter] = useState("all");
   const [mediaDriverFilter, setMediaDriverFilter] = useState("all");
   const [reportTab, setReportTab] = useState("Expenses by trip");
-  const [reportPeriod, setReportPeriod] = useState("This week");
+  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>("This week");
+  const [reportTripFilter, setReportTripFilter] = useState("all");
+  const [mobileAdminMenuOpen, setMobileAdminMenuOpen] = useState(false);
   const [driverProfileEditing, setDriverProfileEditing] = useState(false);
   const [driverProfileDraft, setDriverProfileDraft] = useState({ phone: "", email: "" });
   const [driverDocumentCount, setDriverDocumentCount] = useState(0);
@@ -326,6 +331,11 @@ export function HighwayXApp() {
   const driverTrips = trips.filter((trip) => trip.driverIds.includes("drv-aaron"));
   const selectedDriverTrips = trips.filter((trip) => trip.driverIds.includes(selectedDriverId));
   const recentExpenses = getVisibleExpenses(expenses);
+  const reportExpenses = expenses.filter((expense) =>
+    (reportTripFilter === "all" || expense.tripId === reportTripFilter)
+    && isExpenseInReportPeriod(expense.date, reportPeriod, new Date()),
+  );
+  const reportTrips = visibleTrips.filter((trip) => reportTripFilter === "all" || trip.id === reportTripFilter);
   const driverCounts = {
     Assigned: driverTrips.filter((trip) => trip.status === "Assigned").length,
     Active: driverTrips.filter((trip) => trip.status === "Active").length,
@@ -521,19 +531,19 @@ export function HighwayXApp() {
     let name = "highwayx-report";
     if (reportTab === "Expenses by trip") {
       rows = [["Trip", "Driver", "Date", "Location", "Type", "Description", "Quantity", "Amount", "Currency"]];
-      for (const expense of recentExpenses) {
+      for (const expense of reportExpenses) {
         const trip = trips.find((item) => item.id === expense.tripId);
         rows.push([trip?.tripNo ?? "—", trip ? getTripDrivers(trip, drivers) : "—", expense.date, expense.location, expense.kind, expense.description, expense.quantity ?? "", expense.amount, expense.currency]);
       }
       name = "highwayx-expenses";
     } else if (reportTab === "Trips by driver") {
       rows = [["Driver", "Trip", "Load", "Status", "Origin", "Destination"]];
-      for (const trip of visibleTrips) for (const driverId of trip.driverIds) rows.push([getDriverName(driverId, drivers), trip.tripNo, trip.loadNo, trip.status, trip.origin, trip.destination]);
+      for (const trip of reportTrips) for (const driverId of trip.driverIds) rows.push([getDriverName(driverId, drivers), trip.tripNo, trip.loadNo, trip.status, trip.origin, trip.destination]);
       name = "highwayx-trips-by-driver";
     } else {
       rows = [["Trip", "Driver", "Fuel", "Currency", "Fuel quantity"]];
-      for (const trip of visibleTrips) {
-        const fuel = recentExpenses.filter((expense) => expense.tripId === trip.id && expense.kind === "Fuel");
+      for (const trip of reportTrips) {
+        const fuel = reportExpenses.filter((expense) => expense.tripId === trip.id && expense.kind === "Fuel");
         for (const expense of fuel) rows.push([trip.tripNo, getTripDrivers(trip, drivers), expense.amount, expense.currency, expense.quantity ?? ""]);
       }
       name = "highwayx-fuel-per-trip";
@@ -667,10 +677,11 @@ export function HighwayXApp() {
                   <form className="hx-expense-form" onSubmit={addExpense}>
                     <label className="hx-field"><span>Date</span><input name="date" type="date" required /></label>
                     <label className="hx-field"><span>City / province</span><input name="location" placeholder="e.g. Windsor, ON" required /></label>
-                    {expenseFormKind === "fuel" ? <label className="hx-field"><span>Quantity</span><input name="quantity" placeholder="e.g. 240 L" /></label> : <label className="hx-field"><span>Description</span><input name="description" placeholder="e.g. Parking" required /></label>}
+                    {expenseFormKind === "fuel" ? <label className="hx-field"><span>Quantity</span><input name="quantity" placeholder="e.g. 240 L" required /></label> : <label className="hx-field"><span>Description</span><input name="description" placeholder="e.g. Parking" required /></label>}
                     {expenseFormKind === "fuel" && <label className="hx-field"><span>Receipt details</span><input name="description" placeholder="e.g. Diesel · Flying J" required /></label>}
                     <label className="hx-field"><span>Amount</span><input name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required /></label>
                     <label className="hx-field"><span>Currency</span><select name="currency" defaultValue="CAD"><option value="CAD">CAD</option><option value="USD">USD</option></select></label>
+                    {expenseFormKind === "fuel" && <div className="hx-expense-attachment"><UploadField label="Attach fuel receipt (optional)" accept=".pdf,image/*" onFiles={(fileCount) => addFiles(trip.id, "expense-receipts", fileCount)} />{fileUploadsFor(trip.id, "expense-receipts") > 0 && <span>{fileUploadsFor(trip.id, "expense-receipts")} receipt file{fileUploadsFor(trip.id, "expense-receipts") > 1 ? "s" : ""} attached</span>}</div>}
                     <Button className="hx-expense-submit" type="submit"><Plus /> Add expense</Button>
                   </form>
                   <div className="hx-expense-list">
@@ -716,7 +727,8 @@ export function HighwayXApp() {
         <div className="hx-sidebar-bottom"><div className="hx-dispatch-status"><span className="hx-live-indicator" /><div><strong>Dispatch online</strong><small>All systems normal</small></div></div><Button variant="ghost" className="hx-account-button" onClick={() => setRole(null)}><span className="hx-avatar hx-avatar--nav">DB</span><span><strong>Dana Brooks</strong><small>Administrator</small></span><ChevronDown /></Button></div>
       </aside>
       <div className="hx-admin-main">
-        <header className="hx-admin-topbar"><div className="hx-admin-topbar__mobile"><BrandMark small /><Button variant="ghost" size="icon" aria-label="Menu" onClick={() => setAdminSection("Dashboard")}><Menu /></Button></div><div className="hx-breadcrumb"><span>HighwayX</span><ChevronRight /><strong>{adminSection}</strong></div><div className="hx-topbar-actions"><span className="hx-topbar-date"><CalendarDays />{currentDateLabel}</span><Button variant="ghost" size="icon" aria-label="Notifications" onClick={() => setNotice("You're all caught up.")}><Bell /><i className="hx-notification-dot" /></Button><span className="hx-avatar">DB</span></div></header>
+        <header className="hx-admin-topbar"><div className="hx-admin-topbar__mobile"><BrandMark small /><Button variant="ghost" size="icon" aria-label="Menu" aria-expanded={mobileAdminMenuOpen} onClick={() => setMobileAdminMenuOpen((open) => !open)}><Menu /></Button></div><div className="hx-breadcrumb"><span>HighwayX</span><ChevronRight /><strong>{adminSection}</strong></div><div className="hx-topbar-actions"><span className="hx-topbar-date"><CalendarDays />{currentDateLabel}</span><Button variant="ghost" size="icon" aria-label="Notifications" onClick={() => setNotice("You're all caught up.")}><Bell /><i className="hx-notification-dot" /></Button><span className="hx-avatar">DB</span></div></header>
+        {mobileAdminMenuOpen && <nav className="hx-mobile-admin-menu" aria-label="Admin navigation">{adminNavigation.map(({ label, icon: Icon }) => <Button key={label} variant="ghost" className={adminSection === label ? "is-active" : ""} onClick={() => { setAdminSection(label); setMobileAdminMenuOpen(false); }}><Icon /><span>{label}</span></Button>)}</nav>}
         {notice && <div className="hx-notice hx-notice--admin" role="status"><CheckCircle2 />{notice}<Button variant="ghost" size="icon" aria-label="Dismiss message" onClick={() => setNotice("")}><X /></Button></div>}
         <main className="hx-admin-content">
           {adminSection === "Dashboard" && <AdminDashboard trips={visibleTrips} drivers={drivers} counts={statusCounts} activity={activity} onOpenTrip={(id) => { setAdminSection("Trips"); const trip = trips.find((item) => item.id === id); if (trip) openTripEditor(trip); }} onViewTrips={() => setAdminSection("Trips")} />}
@@ -747,8 +759,8 @@ export function HighwayXApp() {
           </section>}
           {adminSection === "Reports" && <section>
             <PageHeading eyebrow="FLEET INTELLIGENCE" title="Reports" description="Trip activity, expenses and fuel usage." actions={<Button onClick={exportReport}><ArrowDownToLine /> Export CSV</Button>} />
-            <div className="hx-report-controls"><div className="hx-tab-list" role="tablist" aria-label="Report type">{["Expenses by trip", "Trips by driver", "Fuel per trip"].map((tab) => <Button key={tab} role="tab" aria-selected={reportTab === tab} variant={reportTab === tab ? "secondary" : "ghost"} onClick={() => setReportTab(tab)}>{tab}</Button>)}</div><label className="hx-field"><span>Period</span><select value={reportPeriod} onChange={(event) => setReportPeriod(event.target.value)}><option>This week</option><option>This month</option><option>This year</option><option>All available</option></select></label></div>
-            <ReportsTable reportTab={reportTab} trips={visibleTrips} drivers={drivers} expenses={recentExpenses} />
+            <div className="hx-report-controls"><div className="hx-tab-list" role="tablist" aria-label="Report type">{["Expenses by trip", "Trips by driver", "Fuel per trip"].map((tab) => <Button key={tab} role="tab" aria-selected={reportTab === tab} variant={reportTab === tab ? "secondary" : "ghost"} onClick={() => setReportTab(tab)}>{tab}</Button>)}</div><div className="hx-report-filters"><label className="hx-field"><span>Trip</span><select value={reportTripFilter} onChange={(event) => setReportTripFilter(event.target.value)}><option value="all">All trips</option>{visibleTrips.map((trip) => <option key={trip.id} value={trip.id}>{trip.tripNo}</option>)}</select></label><label className="hx-field"><span>Period</span><select value={reportPeriod} onChange={(event) => setReportPeriod(event.target.value as ReportPeriod)}><option>This week</option><option>This month</option><option>This year</option><option>All available</option></select></label></div></div>
+            <ReportsTable reportTab={reportTab} trips={reportTrips} drivers={drivers} expenses={reportExpenses} />
             <div className="hx-report-footnote"><ShieldCheck /> Expense slips older than 15 days are excluded from driver views.</div>
           </section>}
           {adminSection === "Messages" && <section>
@@ -829,7 +841,7 @@ function AdminDashboard({
   onViewTrips: () => void;
 }) {
   const currentTrip = trips.find((trip) => trip.status === "Active");
-  return <section className="hx-dashboard"><PageHeading eyebrow="SATURDAY · FLEET OVERVIEW" title="Good morning, Dana" description="Here’s what’s happening across your fleet today." actions={<Button variant="outline" onClick={onViewTrips}><Route /> View trips</Button>} /><div className="hx-kpi-grid"><MetricCard icon={<Route />} label="Total trips" value={counts.total} note="Across all statuses" tone="blue" /><MetricCard icon={<Activity />} label="Active trips" value={counts.active} note="Currently moving" tone="green" /><MetricCard icon={<Truck />} label="Drivers on road" value={counts.onRoad} note="2 drivers · 2 trucks" tone="amber" /><MetricCard icon={<BadgeCheck />} label="Completed" value={counts.complete} note="Delivered this week" tone="neutral" /></div><div className="hx-dashboard-grid"><section className="hx-ops-map-panel"><div className="hx-panel-heading"><div><p className="hx-eyebrow">LIVE FLEET</p><h2>On the road</h2></div><span className="hx-live-label"><span className="hx-live-indicator" /> Updating live</span></div>{currentTrip ? <div className="hx-map-visual"><div className="hx-map-visual__grid" /><div className="hx-map-region hx-map-region--one" /><div className="hx-map-region hx-map-region--two" /><div className="hx-map-road hx-map-road--one" /><div className="hx-map-road hx-map-road--two" /><div className="hx-map-route"><span className="hx-map-route__start" /><span className="hx-map-route__line" /><span className="hx-map-route__truck"><Truck /></span><span className="hx-map-route__destination"><MapPin /></span></div><div className="hx-map-city hx-map-city--toronto">MISSISSAUGA</div><div className="hx-map-city hx-map-city--windsor">WINDSOR</div><div className="hx-map-city hx-map-city--detroit">DETROIT</div><div className="hx-map-city hx-map-city--chicago">CHICAGO</div><div className="hx-map-pin-label"><strong>{getDriverName(currentTrip.driverIds[0] ?? "", drivers)}</strong><small>{currentTrip.tripNo}</small></div><div className="hx-map-scale">NORTH AMERICA · CENTRAL</div></div> : <div className="hx-map-empty"><Map /><span>No active routes right now.</span></div>}<div className="hx-live-trip-row"><div><span className="hx-live-indicator" /><strong>{currentTrip ? getTripDrivers(currentTrip, drivers) : "No active driver"}</strong><small>{currentTrip?.origin} → {currentTrip?.destination}</small></div><span className="hx-live-trip-row__distance"><small>DISTANCE LEFT</small><strong>{currentTrip ? `${currentTrip.distanceRemaining} mi` : "—"}</strong></span><span className="hx-live-trip-row__eta"><small>ETA</small><strong>{currentTrip?.eta ?? "—"}</strong></span><Button variant="ghost" size="icon" aria-label="Open active trip" disabled={!currentTrip} onClick={() => currentTrip && onOpenTrip(currentTrip.id)}><ArrowRight /></Button></div></section><section className="hx-activity-panel"><div className="hx-panel-heading"><div><p className="hx-eyebrow">AUDIT TRAIL</p><h2>Recent activity</h2></div><span className="hx-activity-icon"><Activity /></span></div><div className="hx-activity-list">{activity.slice(0, 6).map((item, index) => <div className="hx-activity-item" key={`${item.person}-${item.action}-${index}`}><span className={`hx-activity-marker ${index === 0 ? "is-new" : ""}`} /><div><p><strong>{item.person}</strong> {item.action}</p><small>{item.time}</small></div></div>)}</div><Button variant="outline" className="hx-activity-view" onClick={onViewTrips}>View trip activity <ArrowRight /></Button></section></div><section className="hx-upcoming-panel"><div className="hx-panel-heading"><div><p className="hx-eyebrow">TODAY'S DISPATCH</p><h2>Trips to watch</h2></div><Button variant="ghost" size="sm" onClick={onViewTrips}>All trips <ArrowRight /></Button></div><div className="hx-upcoming-list">{trips.filter((trip) => trip.status !== "Complete").slice(0, 3).map((trip) => <button type="button" className="hx-upcoming-row" key={trip.id} onClick={() => onOpenTrip(trip.id)}><span className="hx-upcoming-time"><Clock3 />{trip.startAt.split(" · ")[1] ?? "—"}</span><span className="hx-upcoming-route"><strong>{trip.origin} <ArrowRight /> {trip.destination}</strong><small>{trip.tripNo} · {getTripDrivers(trip, drivers)}</small></span><StatusPill status={trip.status} /><ChevronRight /></button>)}</div></section></section>;
+  return <section className="hx-dashboard"><PageHeading eyebrow={`${currentWeekday} · FLEET OVERVIEW`} title="Good morning, Dana" description="Here’s what’s happening across your fleet today." actions={<Button variant="outline" onClick={onViewTrips}><Route /> View trips</Button>} /><div className="hx-kpi-grid"><MetricCard icon={<Route />} label="Total trips" value={counts.total} note="Across all statuses" tone="blue" /><MetricCard icon={<Activity />} label="Active trips" value={counts.active} note="Currently moving" tone="green" /><MetricCard icon={<Truck />} label="Drivers on road" value={counts.onRoad} note="2 drivers · 2 trucks" tone="amber" /><MetricCard icon={<BadgeCheck />} label="Completed" value={counts.complete} note="Delivered this week" tone="neutral" /></div><div className="hx-dashboard-grid"><section className="hx-ops-map-panel"><div className="hx-panel-heading"><div><p className="hx-eyebrow">LIVE FLEET</p><h2>On the road</h2></div><span className="hx-live-label"><span className="hx-live-indicator" /> Updating live</span></div>{currentTrip ? <div className="hx-map-visual"><div className="hx-map-visual__grid" /><div className="hx-map-region hx-map-region--one" /><div className="hx-map-region hx-map-region--two" /><div className="hx-map-road hx-map-road--one" /><div className="hx-map-road hx-map-road--two" /><div className="hx-map-route"><span className="hx-map-route__start" /><span className="hx-map-route__line" /><span className="hx-map-route__truck"><Truck /></span><span className="hx-map-route__destination"><MapPin /></span></div><div className="hx-map-city hx-map-city--toronto">MISSISSAUGA</div><div className="hx-map-city hx-map-city--windsor">WINDSOR</div><div className="hx-map-city hx-map-city--detroit">DETROIT</div><div className="hx-map-city hx-map-city--chicago">CHICAGO</div><div className="hx-map-pin-label"><strong>{getDriverName(currentTrip.driverIds[0] ?? "", drivers)}</strong><small>{currentTrip.tripNo}</small></div><div className="hx-map-scale">NORTH AMERICA · CENTRAL</div></div> : <div className="hx-map-empty"><Map /><span>No active routes right now.</span></div>}<div className="hx-live-trip-row"><div><span className="hx-live-indicator" /><strong>{currentTrip ? getTripDrivers(currentTrip, drivers) : "No active driver"}</strong><small>{currentTrip?.origin} → {currentTrip?.destination}</small></div><span className="hx-live-trip-row__distance"><small>DISTANCE LEFT</small><strong>{currentTrip ? `${currentTrip.distanceRemaining} mi` : "—"}</strong></span><span className="hx-live-trip-row__eta"><small>ETA</small><strong>{currentTrip?.eta ?? "—"}</strong></span><Button variant="ghost" size="icon" aria-label="Open active trip" disabled={!currentTrip} onClick={() => currentTrip && onOpenTrip(currentTrip.id)}><ArrowRight /></Button></div></section><section className="hx-activity-panel"><div className="hx-panel-heading"><div><p className="hx-eyebrow">AUDIT TRAIL</p><h2>Recent activity</h2></div><span className="hx-activity-icon"><Activity /></span></div><div className="hx-activity-list">{activity.slice(0, 6).map((item, index) => <div className="hx-activity-item" key={`${item.person}-${item.action}-${index}`}><span className={`hx-activity-marker ${index === 0 ? "is-new" : ""}`} /><div><p><strong>{item.person}</strong> {item.action}</p><small>{item.time}</small></div></div>)}</div><Button variant="outline" className="hx-activity-view" onClick={onViewTrips}>View trip activity <ArrowRight /></Button></section></div><section className="hx-upcoming-panel"><div className="hx-panel-heading"><div><p className="hx-eyebrow">TODAY'S DISPATCH</p><h2>Trips to watch</h2></div><Button variant="ghost" size="sm" onClick={onViewTrips}>All trips <ArrowRight /></Button></div><div className="hx-upcoming-list">{trips.filter((trip) => trip.status !== "Complete").slice(0, 3).map((trip) => <button type="button" className="hx-upcoming-row" key={trip.id} onClick={() => onOpenTrip(trip.id)}><span className="hx-upcoming-time"><Clock3 />{trip.startAt.split(" · ")[1] ?? "—"}</span><span className="hx-upcoming-route"><strong>{trip.origin} <ArrowRight /> {trip.destination}</strong><small>{trip.tripNo} · {getTripDrivers(trip, drivers)}</small></span><StatusPill status={trip.status} /><ChevronRight /></button>)}</div></section></section>;
 }
 
 function MetricCard({ icon, label, value, note, tone }: { icon: ReactNode; label: string; value: number; note: string; tone: string }) {

@@ -1,4 +1,5 @@
 export type TripStatus = "Assigned" | "Active" | "Complete" | "Cancelled";
+export type ReportPeriod = "This week" | "This month" | "This year" | "All available";
 
 export type HighwayTrip = {
   id: string;
@@ -219,4 +220,20 @@ export function isExpenseVisibleWithin15Days(expenseDate: string, now: Date): bo
   const ageInDays = Math.floor((today - expenseDay) / millisecondsPerDay);
 
   return Number.isFinite(expenseDay) && ageInDays >= 0 && ageInDays <= 15;
+}
+
+export function isExpenseInReportPeriod(expenseDate: string, period: ReportPeriod, now: Date): boolean {
+  const expense = new Date(`${expenseDate}T00:00:00.000Z`);
+  if (!Number.isFinite(expense.getTime())) return false;
+
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const expenseDay = Date.UTC(expense.getUTCFullYear(), expense.getUTCMonth(), expense.getUTCDate());
+  const ageInDays = Math.floor((today - expenseDay) / millisecondsPerDay);
+  if (ageInDays < 0) return false;
+  if (period === "All available") return true;
+  if (period === "This week") return ageInDays < 7;
+  if (period === "This month") {
+    return expense.getUTCFullYear() === now.getUTCFullYear() && expense.getUTCMonth() === now.getUTCMonth();
+  }
+  return expense.getUTCFullYear() === now.getUTCFullYear();
 }
